@@ -2025,7 +2025,7 @@
       persistAndSync();
     }
 
-    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.4-UK: PDF.js + GAS) ---
+    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.5-UK: PDF.js + CANVA SHADOW DEDUP + GAS) ---
     function base64ToUint8Array(base64) {
       const binary = atob(base64);
       const bytes = new Uint8Array(binary.length);
@@ -2047,12 +2047,35 @@
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
 
-        let pageText = '';
-        let prev = null;
+        // Filter out Canva duplicate drop-shadow / outline text layers at nearly identical coordinates
+        const placedItems = [];
+        const uniqueItems = [];
 
         for (const item of content.items) {
           if (typeof item.str !== 'string' || item.str.length === 0) continue;
+          const tr = item.transform || [12, 0, 0, 12, 0, 0];
+          const fontSize = Math.max(Math.abs(tr[0]), Math.abs(tr[3]), 8);
+          const x = tr[4];
+          const y = tr[5];
+          const trimmed = item.str.trim();
 
+          if (trimmed.length > 0) {
+            const isShadowDuplicate = placedItems.some(prevItem =>
+              prevItem.str === trimmed &&
+              Math.abs(prevItem.x - x) < fontSize * 0.45 &&
+              Math.abs(prevItem.y - y) < fontSize * 0.45
+            );
+            if (isShadowDuplicate) continue;
+            placedItems.push({ str: trimmed, x, y });
+          }
+
+          uniqueItems.push(item);
+        }
+
+        let pageText = '';
+        let prev = null;
+
+        for (const item of uniqueItems) {
           const tr = item.transform || [12, 0, 0, 12, 0, 0];
           const fontSize = Math.max(Math.abs(tr[0]), Math.abs(tr[3]), 8);
           const x = tr[4];
@@ -2062,10 +2085,11 @@
           if (prev) {
             const yDiff = Math.abs(y - prev.y);
             const xGap = x - (prev.x + prev.w);
+            const isCamelJoin = /[a-z]$/.test(prev.str) && /^[A-Z]/.test(item.str);
 
             if (prev.hasEOL || yDiff > fontSize * 0.6) {
               if (!pageText.endsWith('\n')) pageText += '\n';
-            } else if (xGap > fontSize * 0.16 || xGap < -fontSize * 0.5) {
+            } else if (xGap > fontSize * 0.08 || xGap < -fontSize * 0.5 || (isCamelJoin && xGap > 0)) {
               if (!pageText.endsWith(' ') && !pageText.endsWith('\n') && !item.str.startsWith(' ')) {
                 pageText += ' ';
               }
@@ -2073,7 +2097,7 @@
           }
 
           pageText += item.str;
-          prev = { x, y, w, hasEOL: !!item.hasEOL };
+          prev = { x, y, w, str: item.str, hasEOL: !!item.hasEOL };
         }
 
         const cleaned = pageText
@@ -2184,7 +2208,7 @@
           status: 'error',
           fileName: 'Connection Error',
           typoCount: 0,
-          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.4-UK deployment is accessible'], context: err.message }],
+          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.5-UK deployment is accessible'], context: err.message }],
           lastScanned: new Date().toLocaleTimeString(),
           fromCache: false
         };
@@ -2394,4 +2418,3 @@
   </script>
 </body>
 </html>
-
