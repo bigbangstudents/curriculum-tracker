@@ -1713,7 +1713,6 @@
       const isMakeup = (currentTrack === 'makeup');
 
       if (isMakeup) {
-        // Sync across Levels 1–5 ONLY inside Make-Up Classes
         const makeupScope = ensureScope(`makeup_${currentTerm}`);
         for (let l = 1; l <= 5; l++) {
           const item = ensureDeliverableItem(makeupScope, `L${l}_${dId}`);
@@ -1721,7 +1720,6 @@
           item.updatedAt = nowIso;
         }
       } else {
-        // Sync across Levels 1–5 AND simultaneously across both Core Curriculum and Presentation Track
         const block = STANDARD_TERMS[currentTerm][currentBlockIdx];
         const pairedTracks = [
           { key: `core_${currentTerm}_${block.start}-${block.end}`, specs: DELIVERABLES_CORE },
@@ -1871,7 +1869,6 @@
       const themeIdx = Math.max(0, sourceThemes.findIndex(t => t.id === themeId));
       const sourceTheme = sourceThemes[themeIdx] || sourceThemes[0];
 
-      // Sync across Levels 1–5 ONLY inside Festive Camps for the matching camp theme
       for (let l = 1; l <= 5; l++) {
         const lvlThemes = ensureFestiveThemes(l);
         while (lvlThemes.length <= themeIdx) {
@@ -2075,7 +2072,7 @@
       persistAndSync();
     }
 
-    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.7-UK: PDF.js + CANVA SHADOW DEDUP + GAS) ---
+    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.9-UK: CHUNKED PDF.js + CANVA SHADOW DEDUP + GAS) ---
     function base64ToUint8Array(base64) {
       const binary = atob(base64);
       const bytes = new Uint8Array(binary.length);
@@ -2085,8 +2082,8 @@
       return bytes;
     }
 
-    async function extractExactPdfPages(pdfBase64, onProgress) {
-      const bytes = base64ToUint8Array(pdfBase64);
+    async function extractExactPdfPages(pdfInput, onProgress) {
+      const bytes = (pdfInput instanceof Uint8Array) ? pdfInput : base64ToUint8Array(pdfInput);
       const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
       const totalPages = pdf.numPages;
       const sections = [];
@@ -2214,9 +2211,34 @@
       try {
         let data = await fetchAppsScriptWithRetry({ action: 'scan', url });
 
-        if (data.status === 'needs_pdf_parse') {
+        if (data.status === 'needs_pdf_parse' || data.status === 'needs_pdf_chunks') {
+          let pdfBinary = data.pdfBase64;
+
+          if (data.status === 'needs_pdf_chunks') {
+            const totalBytes = data.totalBytes;
+            const chunkSize = data.chunkSize || (10 * 1024 * 1024);
+            const totalChunks = Math.ceil(totalBytes / chunkSize);
+            const fullBytes = new Uint8Array(totalBytes);
+
+            for (let c = 0; c < totalChunks; c++) {
+              const offset = c * chunkSize;
+              setProgress(`PDF ${c + 1}/${totalChunks}...`);
+              const chunkRes = await fetchAppsScriptWithRetry({
+                action: 'get_pdf_chunk',
+                fileId: data.fileId,
+                offset: offset,
+                length: chunkSize
+              });
+              if (chunkRes.status !== 'chunk' || !chunkRes.chunkBase64) {
+                throw new Error(chunkRes.message || 'Failed to download PDF chunk.');
+              }
+              fullBytes.set(base64ToUint8Array(chunkRes.chunkBase64), offset);
+            }
+            pdfBinary = fullBytes;
+          }
+
           setProgress('Reading PDF...');
-          const parsed = await extractExactPdfPages(data.pdfBase64, (p, total) => {
+          const parsed = await extractExactPdfPages(pdfBinary, (p, total) => {
             setProgress(`Page ${p}/${total}...`);
           });
 
@@ -2263,7 +2285,7 @@
           status: 'error',
           fileName: 'Connection Error',
           typoCount: 0,
-          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.7-UK deployment is set to Anyone & accessible'], context: err.message }],
+          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.9-UK deployment is set to Anyone & accessible'], context: err.message }],
           lastScanned: new Date().toLocaleTimeString(),
           fromCache: false
         };
