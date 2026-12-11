@@ -2025,7 +2025,7 @@
       persistAndSync();
     }
 
-    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.5-UK: PDF.js + CANVA SHADOW DEDUP + GAS) ---
+    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.7-UK: PDF.js + CANVA SHADOW DEDUP + GAS) ---
     function base64ToUint8Array(base64) {
       const binary = atob(base64);
       const bytes = new Uint8Array(binary.length);
@@ -2122,6 +2122,26 @@
       }
     }
 
+    async function fetchAppsScriptWithRetry(bodyObj) {
+      const payloadStr = JSON.stringify(bodyObj);
+      try {
+        const res = await fetch(SPELLCHECK_SCRIPT_URL, {
+          method: 'POST',
+          redirect: 'follow',
+          body: payloadStr
+        });
+        return await res.json();
+      } catch (firstErr) {
+        await new Promise(r => setTimeout(r, 1500));
+        const resRetry = await fetch(SPELLCHECK_SCRIPT_URL, {
+          method: 'POST',
+          redirect: 'follow',
+          body: payloadStr
+        });
+        return await resRetry.json();
+      }
+    }
+
     async function runSpellcheck(scopeKey, itemKey, slotKey, autoOpenModal = true) {
       const scope = ensureScope(scopeKey);
       const item = ensureDeliverableItem(scope, itemKey);
@@ -2142,12 +2162,7 @@
 
       let qaRecord = null;
       try {
-        const res1 = await fetch(SPELLCHECK_SCRIPT_URL, {
-          method: 'POST',
-          redirect: 'follow',
-          body: JSON.stringify({ action: 'scan', url })
-        });
-        let data = await res1.json();
+        let data = await fetchAppsScriptWithRetry({ action: 'scan', url });
 
         if (data.status === 'needs_pdf_parse') {
           setProgress('Reading PDF...');
@@ -2157,26 +2172,16 @@
 
           if (parsed.totalChars < 20) {
             setProgress('Running OCR...');
-            const resOcr = await fetch(SPELLCHECK_SCRIPT_URL, {
-              method: 'POST',
-              redirect: 'follow',
-              body: JSON.stringify({ action: 'scan', url, forceOcr: true })
-            });
-            data = await resOcr.json();
+            data = await fetchAppsScriptWithRetry({ action: 'scan', url, forceOcr: true });
           } else {
             setProgress('Checking UK...');
-            const res2 = await fetch(SPELLCHECK_SCRIPT_URL, {
-              method: 'POST',
-              redirect: 'follow',
-              body: JSON.stringify({
-                action: 'check_sections',
-                fileId: data.fileId,
-                fileName: data.fileName,
-                lastModified: data.lastModified,
-                sections: parsed.sections
-              })
+            data = await fetchAppsScriptWithRetry({
+              action: 'check_sections',
+              fileId: data.fileId,
+              fileName: data.fileName,
+              lastModified: data.lastModified,
+              sections: parsed.sections
             });
-            data = await res2.json();
           }
         }
 
@@ -2208,7 +2213,7 @@
           status: 'error',
           fileName: 'Connection Error',
           typoCount: 0,
-          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.5-UK deployment is accessible'], context: err.message }],
+          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.7-UK deployment is set to Anyone & accessible'], context: err.message }],
           lastScanned: new Date().toLocaleTimeString(),
           fromCache: false
         };
