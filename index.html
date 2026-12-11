@@ -2072,7 +2072,7 @@
       persistAndSync();
     }
 
-    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.9-UK: CHUNKED PDF.js + CANVA SHADOW DEDUP + GAS) ---
+    // --- 7. EXACT-PAGE SPELLCHECK ENGINE (v2.10-UK: PARALLEL CHUNKED PDF.js + CANVA SHADOW DEDUP) ---
     function base64ToUint8Array(base64) {
       const binary = atob(base64);
       const bytes = new Uint8Array(binary.length);
@@ -2084,13 +2084,20 @@
 
     async function extractExactPdfPages(pdfInput, onProgress) {
       const bytes = (pdfInput instanceof Uint8Array) ? pdfInput : base64ToUint8Array(pdfInput);
-      const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+      const pdf = await pdfjsLib.getDocument({
+        data: bytes,
+        disableFontFace: true,
+        isEvalSupported: false
+      }).promise;
       const totalPages = pdf.numPages;
       const sections = [];
       let totalChars = 0;
 
       for (let p = 1; p <= totalPages; p++) {
-        if (onProgress) onProgress(p, totalPages);
+        if (onProgress && (p === 1 || p === totalPages || p % 5 === 0)) {
+          onProgress(p, totalPages);
+          await new Promise(r => setTimeout(r, 0));
+        }
         const page = await pdf.getPage(p);
         const content = await page.getTextContent();
 
@@ -2216,24 +2223,33 @@
 
           if (data.status === 'needs_pdf_chunks') {
             const totalBytes = data.totalBytes;
-            const chunkSize = data.chunkSize || (10 * 1024 * 1024);
+            const chunkSize = data.chunkSize || (15 * 1024 * 1024);
             const totalChunks = Math.ceil(totalBytes / chunkSize);
             const fullBytes = new Uint8Array(totalBytes);
+            let completed = 0;
+            let nextChunk = 0;
 
-            for (let c = 0; c < totalChunks; c++) {
-              const offset = c * chunkSize;
-              setProgress(`PDF ${c + 1}/${totalChunks}...`);
-              const chunkRes = await fetchAppsScriptWithRetry({
-                action: 'get_pdf_chunk',
-                fileId: data.fileId,
-                offset: offset,
-                length: chunkSize
-              });
-              if (chunkRes.status !== 'chunk' || !chunkRes.chunkBase64) {
-                throw new Error(chunkRes.message || 'Failed to download PDF chunk.');
+            setProgress(`PDF 0/${totalChunks}...`);
+            const workers = Array.from({ length: Math.min(3, totalChunks) }, async () => {
+              while (true) {
+                const c = nextChunk++;
+                if (c >= totalChunks) break;
+                const offset = c * chunkSize;
+                const chunkRes = await fetchAppsScriptWithRetry({
+                  action: 'get_pdf_chunk',
+                  fileId: data.fileId,
+                  offset: offset,
+                  length: chunkSize
+                });
+                if (chunkRes.status !== 'chunk' || !chunkRes.chunkBase64) {
+                  throw new Error(chunkRes.message || 'Failed to download PDF chunk.');
+                }
+                fullBytes.set(base64ToUint8Array(chunkRes.chunkBase64), offset);
+                completed++;
+                setProgress(`PDF ${completed}/${totalChunks}...`);
               }
-              fullBytes.set(base64ToUint8Array(chunkRes.chunkBase64), offset);
-            }
+            });
+            await Promise.all(workers);
             pdfBinary = fullBytes;
           }
 
@@ -2285,7 +2301,7 @@
           status: 'error',
           fileName: 'Connection Error',
           typoCount: 0,
-          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.9-UK deployment is set to Anyone & accessible'], context: err.message }],
+          typos: [{ location: 'Network', word: 'Request Failed', suggestions: ['Verify Apps Script v2.10-UK deployment is set to Anyone & accessible'], context: err.message }],
           lastScanned: new Date().toLocaleTimeString(),
           fromCache: false
         };
