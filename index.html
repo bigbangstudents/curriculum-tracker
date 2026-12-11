@@ -870,7 +870,7 @@
     const CYCLE = ['none', 'draft', 'review', 'ready'];
 
     let currentTrack = 'core';
-    let currentTerm = 'fall';
+    let currentTerm = 'winter';
     let currentBlockIdx = 0;
     let currentLevel = 1;
 
@@ -1031,7 +1031,7 @@
         `;
         blockSel.innerHTML = `<option value="0">All Active Themes</option>`;
       } else if (currentTrack === 'makeup') {
-        if (!STANDARD_TERMS[currentTerm]) currentTerm = 'fall';
+        if (!STANDARD_TERMS[currentTerm]) currentTerm = 'winter';
         termSel.innerHTML = `
           <option value="fall" ${currentTerm === 'fall' ? 'selected' : ''}>Fall Term</option>
           <option value="winter" ${currentTerm === 'winter' ? 'selected' : ''}>Winter Term</option>
@@ -1039,7 +1039,7 @@
         `;
         blockSel.innerHTML = `<option value="0">3 Topics / Level (M1–M3)</option>`;
       } else {
-        if (!STANDARD_TERMS[currentTerm]) currentTerm = 'fall';
+        if (!STANDARD_TERMS[currentTerm]) currentTerm = 'winter';
         termSel.innerHTML = `
           <option value="fall" ${currentTerm === 'fall' ? 'selected' : ''}>Fall Term</option>
           <option value="winter" ${currentTerm === 'winter' ? 'selected' : ''}>Winter Term</option>
@@ -1208,7 +1208,7 @@
             <td style="width: 185px;">
               ${d.hasDeadline ? `
                 <div class="deadline-cell">
-                  <input type="date" value="${escapeHtml(item.deadline || '')}" oninput="setDeadline(${currentLevel}, '${d.id}', this.value, this)" onchange="setDeadline(${currentLevel}, '${d.id}', this.value, this)">
+                  <input type="date" value="${escapeHtml(item.deadline || '')}" oninput="setDeadline(${currentLevel}, '${d.id}', this.value, this, false)" onchange="setDeadline(${currentLevel}, '${d.id}', this.value, this, true)">
                   <div class="badge-slot">${getCountdownBadge(item.deadline, isFullyReady)}</div>
                 </div>
               ` : `<span style="font-size:12px; color:var(--text-dim);">No deadline / On-demand</span>`}
@@ -1228,7 +1228,7 @@
         : '';
 
       const trackPill = isMakeup
-        ? `<span style="background:rgba(139,92,246,0.2); color:#c4b5fd; border:1px solid rgba(139,92,246,0.45); padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700;">${TERM_LABELS[currentTerm] || 'Fall Term'} · Make-Up (M1–M3)</span>${focusBadge}`
+        ? `<span style="background:rgba(139,92,246,0.2); color:#c4b5fd; border:1px solid rgba(139,92,246,0.45); padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700;">${TERM_LABELS[currentTerm] || 'Winter Term'} · Make-Up (M1–M3)</span>${focusBadge}`
         : `<span style="font-size: 13px; color: var(--text-muted); font-weight: 600;">${block.label}</span>`;
 
       container.innerHTML = `
@@ -1382,7 +1382,7 @@
               </td>
               <td style="width: 185px;">
                 <div class="deadline-cell">
-                  <input type="date" value="${escapeHtml(item.deadline || '')}" oninput="setFestiveDeadline(${currentLevel}, '${theme.id}', '${d.id}', this.value, this)" onchange="setFestiveDeadline(${currentLevel}, '${theme.id}', '${d.id}', this.value, this)">
+                  <input type="date" value="${escapeHtml(item.deadline || '')}" oninput="setFestiveDeadline(${currentLevel}, '${theme.id}', '${d.id}', this.value, this, false)" onchange="setFestiveDeadline(${currentLevel}, '${theme.id}', '${d.id}', this.value, this, true)">
                   <div class="badge-slot">${getCountdownBadge(item.deadline, isFullyReady)}</div>
                 </div>
               </td>
@@ -1565,7 +1565,7 @@
       });
 
       const matrixSubtitle = currentTrack === 'makeup'
-        ? `${TERM_LABELS[currentTerm] || 'Fall Term'} Make-Up Classes · Readiness & UK Spellcheck`
+        ? `${TERM_LABELS[currentTerm] || 'Winter Term'} Make-Up Classes · Readiness & UK Spellcheck`
         : 'Cross-Level Readiness & UK Spellcheck Overview';
 
       container.innerHTML = `
@@ -1594,7 +1594,7 @@
       document.getElementById('trackFestive').className = 'track-btn' + (track === 'festive' ? ' active festive' : '');
 
       if (track === 'festive') currentTerm = 'winter_camp';
-      else currentTerm = 'fall';
+      else currentTerm = 'winter';
       currentBlockIdx = 0;
       render();
     }
@@ -1708,30 +1708,59 @@
       persistAndSync();
     }
 
-    function setDeadline(lvl, dId, val, elem) {
-      const scope = ensureScope();
-      const key = `L${lvl}_${dId}`;
-      const item = ensureDeliverableItem(scope, key);
-      item.deadline = val;
-      item.updatedAt = new Date().toISOString();
-
-      let isReady = false;
+    function setDeadline(lvl, dId, val, elem, shouldRender = false) {
+      const nowIso = new Date().toISOString();
       const isMakeup = (currentTrack === 'makeup');
-      const block = isMakeup ? { start: 1, end: 3 } : STANDARD_TERMS[currentTerm][currentBlockIdx];
-      const totalCount = block.end - block.start + 1;
 
-      if (dId === 'quiz') {
-        isReady = (item.topics['quiz_unified'] === 'ready');
-      } else {
-        let count = 0;
-        for (let t = block.start; t <= block.end; t++) {
-          if (item.topics[t] === 'ready') count++;
+      if (isMakeup) {
+        // Sync across Levels 1–5 ONLY inside Make-Up Classes
+        const makeupScope = ensureScope(`makeup_${currentTerm}`);
+        for (let l = 1; l <= 5; l++) {
+          const item = ensureDeliverableItem(makeupScope, `L${l}_${dId}`);
+          item.deadline = val;
+          item.updatedAt = nowIso;
         }
-        isReady = (count === totalCount);
+      } else {
+        // Sync across Levels 1–5 AND simultaneously across both Core Curriculum and Presentation Track
+        const block = STANDARD_TERMS[currentTerm][currentBlockIdx];
+        const pairedTracks = [
+          { key: `core_${currentTerm}_${block.start}-${block.end}`, specs: DELIVERABLES_CORE },
+          { key: `presentation_${currentTerm}_${block.start}-${block.end}`, specs: DELIVERABLES_PRES }
+        ];
+
+        pairedTracks.forEach(({ key, specs }) => {
+          if (!specs.some(s => s.id === dId)) return;
+          const targetScope = ensureScope(key);
+          for (let l = 1; l <= 5; l++) {
+            const item = ensureDeliverableItem(targetScope, `L${l}_${dId}`);
+            item.deadline = val;
+            item.updatedAt = nowIso;
+          }
+        });
       }
 
-      if (elem && elem.nextElementSibling) {
-        elem.nextElementSibling.innerHTML = getCountdownBadge(val, isReady);
+      if (shouldRender) {
+        render();
+      } else {
+        const activeScope = ensureScope();
+        const activeItem = ensureDeliverableItem(activeScope, `L${lvl}_${dId}`);
+        let isReady = false;
+        const block = isMakeup ? { start: 1, end: 3 } : STANDARD_TERMS[currentTerm][currentBlockIdx];
+        const totalCount = block.end - block.start + 1;
+
+        if (dId === 'quiz') {
+          isReady = (activeItem.topics['quiz_unified'] === 'ready');
+        } else {
+          let count = 0;
+          for (let t = block.start; t <= block.end; t++) {
+            if (activeItem.topics[t] === 'ready') count++;
+          }
+          isReady = (count === totalCount);
+        }
+
+        if (elem && elem.nextElementSibling) {
+          elem.nextElementSibling.innerHTML = getCountdownBadge(val, isReady);
+        }
       }
       persistAndSync();
     }
@@ -1835,24 +1864,45 @@
       persistAndSync();
     }
 
-    function setFestiveDeadline(lvl, themeId, dId, val, elem) {
+    function setFestiveDeadline(lvl, themeId, dId, val, elem, shouldRender = false) {
       const scope = ensureScope();
-      const key = `L${lvl}_${themeId}_${dId}`;
-      const item = ensureDeliverableItem(scope, key);
-      item.deadline = val;
-      item.updatedAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      const sourceThemes = ensureFestiveThemes(lvl);
+      const themeIdx = Math.max(0, sourceThemes.findIndex(t => t.id === themeId));
+      const sourceTheme = sourceThemes[themeIdx] || sourceThemes[0];
 
-      const themes = ensureFestiveThemes(lvl);
-      const th = themes.find(t => t.id === themeId);
-      const themeDays = normalizeThemeDays(th ? th.days : 5);
-      let count = 0;
-      for (let day = 1; day <= themeDays; day++) {
-        if (item.topics[day] === 'ready') count++;
+      // Sync across Levels 1–5 ONLY inside Festive Camps for the matching camp theme
+      for (let l = 1; l <= 5; l++) {
+        const lvlThemes = ensureFestiveThemes(l);
+        while (lvlThemes.length <= themeIdx) {
+          const nextNum = lvlThemes.length + 1;
+          const dDays = normalizeThemeDays(sourceTheme ? sourceTheme.days : 5);
+          lvlThemes.push({
+            id: `theme_${Date.now()}_L${l}_${nextNum}`,
+            name: sourceTheme ? sourceTheme.name : `Theme ${nextNum}: Camp Theme`,
+            days: dDays
+          });
+        }
+        const targetThemeId = (l === lvl) ? themeId : lvlThemes[themeIdx].id;
+        const targetItem = ensureDeliverableItem(scope, `L${l}_${targetThemeId}_${dId}`);
+        targetItem.deadline = val;
+        targetItem.updatedAt = nowIso;
       }
-      const isReady = (count === themeDays);
 
-      if (elem && elem.nextElementSibling) {
-        elem.nextElementSibling.innerHTML = getCountdownBadge(val, isReady);
+      if (shouldRender) {
+        render();
+      } else {
+        const item = ensureDeliverableItem(scope, `L${lvl}_${themeId}_${dId}`);
+        const themeDays = normalizeThemeDays(sourceTheme ? sourceTheme.days : 5);
+        let count = 0;
+        for (let day = 1; day <= themeDays; day++) {
+          if (item.topics[day] === 'ready') count++;
+        }
+        const isReady = (count === themeDays);
+
+        if (elem && elem.nextElementSibling) {
+          elem.nextElementSibling.innerHTML = getCountdownBadge(val, isReady);
+        }
       }
       persistAndSync();
     }
